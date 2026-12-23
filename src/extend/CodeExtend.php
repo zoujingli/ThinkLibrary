@@ -135,8 +135,21 @@ class CodeExtend
      */
     public static function decrypt(string $data, string $skey)
     {
-        $attr = json_decode(static::deSafe64($data), true);
-        return unserialize(openssl_decrypt($attr['value'], 'AES-256-CBC', $skey, 0, $attr['iv']));
+        try {
+            $attr = json_decode(static::deSafe64($data), true);
+            if (!is_array($attr) || empty($attr['iv']) || empty($attr['value'])) {
+                throw new \RuntimeException('加密数据格式错误！');
+            }
+
+            $value = openssl_decrypt($attr['value'], 'AES-256-CBC', $skey, 0, $attr['iv']);
+            if (!is_string($value)) {
+                throw new \RuntimeException('数据解密失败！');
+            }
+
+            return static::unserializePayload($value);
+        } catch (\Throwable $exception) {
+            throw new \RuntimeException('数据解密失败！', 0, $exception);
+        }
     }
 
     /**
@@ -172,6 +185,53 @@ class CodeExtend
      */
     public static function dezip(string $string)
     {
-        return unserialize(gzuncompress(static::deSafe64($string)));
+        try {
+            $value = @gzuncompress(static::deSafe64($string));
+            if (!is_string($value)) {
+                throw new \RuntimeException('数据解压失败！');
+            }
+
+            return static::unserializePayload($value);
+        } catch (\Throwable $exception) {
+            throw new \RuntimeException('数据解压失败！', 0, $exception);
+        }
+    }
+
+    /**
+     * 安全反序列化数据.
+     */
+    private static function unserializePayload(string $value)
+    {
+        $result = @unserialize($value, ['allowed_classes' => false]);
+        // unserialize(false) 与失败结果相同，需要保留合法的 b:0; 载荷。
+        if ($result === false && $value !== 'b:0;') {
+            throw new \RuntimeException('数据反序列化失败！');
+        }
+
+        static::assertSafePayload($result);
+        return $result;
+    }
+
+    /**
+     * 递归拒绝对象及不完整对象.
+     */
+    private static function assertSafePayload($value): void
+    {
+        $stack = [[$value, 0]];
+        while ($stack) {
+            [$current, $depth] = array_pop($stack);
+            if ($depth > 128) {
+                throw new \RuntimeException('数据结构过深！');
+            }
+            if ($current instanceof \__PHP_Incomplete_Class || is_object($current)) {
+                throw new \RuntimeException('不支持对象数据！');
+            }
+            if (!is_array($current)) {
+                continue;
+            }
+            foreach ($current as $item) {
+                $stack[] = [$item, $depth + 1];
+            }
+        }
     }
 }
