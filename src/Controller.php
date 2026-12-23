@@ -145,6 +145,7 @@ class Controller extends \stdClass
      */
     public function fetch(string $tpl = '', array $vars = [], ?string $node = null): void
     {
+        $this->validateTemplatePath($tpl);
         if (JwtExtend::$sessionId) {
             JwtExtend::fetch($this, $vars);
         } else {
@@ -156,6 +157,29 @@ class Controller extends \stdClass
             } else {
                 throw new HttpResponseException(view($tpl, $vars));
             }
+        }
+    }
+
+    /**
+     * 校验模板路径，限制绝对路径只能访问项目根目录内文件.
+     */
+    protected function validateTemplatePath(string $tpl): void
+    {
+        if ($tpl === '') {
+            return;
+        }
+        if (strpos($tpl, "\0") !== false || strpos($tpl, '..') !== false || strpos($tpl, '://') !== false) {
+            $this->error('禁止访问模板路径！');
+        }
+        if ($tpl[0] !== '/' && substr($tpl, 0, 2) !== '\\\\' && preg_match('/^[a-zA-Z]:[\\\\\\/]/', $tpl) !== 1) {
+            return;
+        }
+
+        $root = realpath($this->app->getRootPath());
+        $target = realpath($tpl);
+        $prefix = $root === false ? '' : rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if ($root === false || $target === false || strncmp($target, $prefix, strlen($prefix)) !== 0) {
+            $this->error('禁止访问模板路径！');
         }
     }
 
